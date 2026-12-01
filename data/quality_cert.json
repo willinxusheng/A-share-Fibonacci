@@ -1,54 +1,54 @@
 {
   "schema": "a-share-fib-quality-cert/v1",
-  "generated_at": "2026-11-30T08:03:09Z",
-  "data_last_date": "2026-11-30 16:01:49",
+  "generated_at": "2026-12-01T08:03:21Z",
+  "data_last_date": "2026-12-01 16:01:25",
   "engine": {
     "driftConf": 0.6,
     "bandScale": 1.15,
     "resonance_breadth": 1.0,
     "calib_points": 10,
-    "last_close": 3674.49,
+    "last_close": 3653.22,
     "vol_bucket": "高"
   },
   "oos_brier": {
-    "production_brier5": 0.29953,
+    "production_brier5": 0.31269,
     "production_baseline": 0.2276,
-    "production_delta_pct": 31.6,
-    "bucket_brier": 0.08369,
+    "production_delta_pct": 37.39,
+    "bucket_brier": 0.08389,
     "bucket_baseline": 0.089,
-    "bucket_delta_pct": -5.97,
-    "sample_cnt": 2752,
+    "bucket_delta_pct": -5.75,
+    "sample_cnt": 2736,
     "status": "regressed",
     "tolerance_pct": 5.0
   },
   "backtest": {
-    "total_logged": 712,
-    "total_evaluated": 411,
-    "total_pending": 301,
-    "matured_count": 323,
-    "precise_evaluated": 401,
-    "total_dir_evaluated": 687,
+    "total_logged": 721,
+    "total_evaluated": 416,
+    "total_pending": 305,
+    "matured_count": 327,
+    "precise_evaluated": 406,
+    "total_dir_evaluated": 696,
     "total_dir_hits": 95,
-    "realized_hit_rate": 69.7,
-    "dir_realized_hit_rate": 13.9,
-    "dir_base_rate": 31.2,
-    "dir_base_rate_recent": 19.0,
+    "realized_hit_rate": 69.6,
+    "dir_realized_hit_rate": 13.8,
+    "dir_base_rate": 31.0,
+    "dir_base_rate_recent": 18.9,
     "dir_realized_hit_rate_matured": 27.5,
-    "dir_pending_count": 369,
-    "dir_early_hit_count": 11,
+    "dir_pending_count": 375,
+    "dir_early_hit_count": 10,
     "dir_window_rule": "faithful:expDays",
-    "dir_matured_rate_raw": 27.4,
-    "dir_paired_n": 307,
-    "dir_paired_base": 42.8,
-    "dir_paired_edge": -15.4,
+    "dir_matured_rate_raw": 27.3,
+    "dir_paired_n": 311,
+    "dir_paired_base": 42.4,
+    "dir_paired_edge": -15.1,
     "dir_paired_by_side": [
       {
         "side": "buy",
-        "n": 147,
-        "hits": 67,
+        "n": 149,
+        "hits": 68,
         "rate": 45.6,
-        "base": 58.9,
-        "edge": -13.3
+        "base": 58.5,
+        "edge": -12.8
       },
       {
         "side": "hold",
@@ -56,30 +56,30 @@
         "hits": 17,
         "rate": 25.4,
         "base": 34.8,
-        "edge": -9.5
+        "edge": -9.4
       },
       {
         "side": "sell",
-        "n": 93,
+        "n": 95,
         "hits": 0,
         "rate": 0.0,
-        "base": 23.0,
-        "edge": -23.0
+        "base": 22.6,
+        "edge": -22.6
       }
     ],
-    "dir_paired_note": "严格配对优势(R828)：观察窗已改为按引擎承诺的 expDays 判定（旧式 max(30,expDays) 会给 34% 的短期限预测 3~7.5 倍宽限）。在同一批成熟记录上逐条取该条自身目标的零信息基线（同窗同幅度），引擎 27.4% vs 配对基线 42.8% = -15.4 pp；按 side：buy 67/147 (45.6% vs 58.9%, -13.3pp)；hold 17/67 (25.4% vs 34.8%, -9.5pp)；sell 0/93 (0.0% vs 23.0%, -23pp)。二者分母不同批时（如拿仅成熟口径减全历史基线）相减无意义。",
-    "dir_base_rate_all_window": 30.3,
-    "hit_rate_all": 40.9,
-    "hit_rate_matured_only": 61.5,
-    "precise_realized_hit_rate_non_trivial": 34.8,
-    "precise_trivial_count": 156,
+    "dir_paired_note": "严格配对优势(R828)：观察窗已改为按引擎承诺的 expDays 判定（旧式 max(30,expDays) 会给 34% 的短期限预测 3~7.5 倍宽限）。在同一批成熟记录上逐条取该条自身目标的零信息基线（同窗同幅度），引擎 27.3% vs 配对基线 42.4% = -15.1 pp；按 side：buy 68/149 (45.6% vs 58.5%, -12.8pp)；hold 17/67 (25.4% vs 34.8%, -9.4pp)；sell 0/95 (0.0% vs 22.6%, -22.6pp)。二者分母不同批时（如拿仅成熟口径减全历史基线）相减无意义。",
+    "dir_base_rate_all_window": 30.1,
+    "hit_rate_all": 40.8,
+    "hit_rate_matured_only": 61.4,
+    "precise_realized_hit_rate_non_trivial": 34.5,
+    "precise_trivial_count": 159,
     "precise_realized_hit_rate": 60.0,
     "level_precision_median_dev": 0.0766,
     "level_precision_within5_pct": 49.0,
     "cold_start": false,
-    "overall_hit_rate": 69.8,
-    "overall_dir_hit_rate": 13.9,
-    "overall_precise_hit_rate": 58.6,
+    "overall_hit_rate": 69.7,
+    "overall_dir_hit_rate": 13.8,
+    "overall_precise_hit_rate": 58.7,
     "targets": [
       {
         "cat": "defensive",
@@ -96,7 +96,7 @@
         "key": "卖① 保守兑现",
         "n": 26,
         "hitRate": 10.7,
-        "dirHitRate": 1.3,
+        "dirHitRate": 1.2,
         "preciseHitRate": 3.8,
         "avgDays": 1.0,
         "precDevMedian": -0.111
@@ -104,10 +104,10 @@
       {
         "cat": "sellTarget",
         "key": "卖② 标准兑现",
-        "n": 8,
-        "hitRate": 30.0,
-        "dirHitRate": 1.3,
-        "preciseHitRate": 12.5,
+        "n": 10,
+        "hitRate": 25.0,
+        "dirHitRate": 1.2,
+        "preciseHitRate": 10.0,
         "avgDays": 1.0,
         "precDevMedian": -0.1462
       },
@@ -116,7 +116,7 @@
         "key": "卖③ 激进兑现",
         "n": 2,
         "hitRate": null,
-        "dirHitRate": 1.3,
+        "dirHitRate": 1.2,
         "preciseHitRate": null,
         "avgDays": 1.5,
         "precDevMedian": -0.2028
@@ -126,7 +126,7 @@
         "key": "子浪ⅰ",
         "n": 67,
         "hitRate": 52.2,
-        "dirHitRate": 22.8,
+        "dirHitRate": 22.5,
         "preciseHitRate": 1.4,
         "avgDays": 1.8,
         "precDevMedian": -0.0458
@@ -134,10 +134,10 @@
       {
         "cat": "subwave",
         "key": "子浪ⅱ",
-        "n": 77,
-        "hitRate": 98.7,
-        "dirHitRate": 47.9,
-        "preciseHitRate": 98.7,
+        "n": 78,
+        "hitRate": 98.8,
+        "dirHitRate": 47.2,
+        "preciseHitRate": 98.8,
         "avgDays": 1.0,
         "precDevMedian": 0.1233
       },
@@ -146,7 +146,7 @@
         "key": "子浪ⅲ",
         "n": 40,
         "hitRate": 9.5,
-        "dirHitRate": 1.3,
+        "dirHitRate": 1.2,
         "preciseHitRate": 2.5,
         "avgDays": 3.3,
         "precDevMedian": -0.1165
@@ -154,10 +154,10 @@
       {
         "cat": "subwave",
         "key": "子浪ⅳ",
-        "n": 77,
-        "hitRate": 98.7,
-        "dirHitRate": 1.3,
-        "preciseHitRate": 98.7,
+        "n": 78,
+        "hitRate": 98.8,
+        "dirHitRate": 1.2,
+        "preciseHitRate": 98.8,
         "avgDays": 1.0,
         "precDevMedian": 0.2174
       },
@@ -166,7 +166,7 @@
         "key": "子浪ⅴ",
         "n": 27,
         "hitRate": 10.3,
-        "dirHitRate": 1.3,
+        "dirHitRate": 1.2,
         "preciseHitRate": 3.7,
         "avgDays": 1.0,
         "precDevMedian": null
@@ -174,15 +174,15 @@
       {
         "cat": "subwave",
         "key": "浪⑤起",
-        "n": 77,
-        "hitRate": 98.7,
-        "dirHitRate": 54.5,
-        "preciseHitRate": 98.7,
-        "avgDays": 4.6,
+        "n": 78,
+        "hitRate": 98.8,
+        "dirHitRate": 53.8,
+        "preciseHitRate": 98.8,
+        "avgDays": 4.5,
         "precDevMedian": 0.0828
       }
     ],
-    "note": "回测诚实化(R822/R826)五口径：①<b>方向推进率 双口径(R826)</b>：全窗口口径=13.9（含 369 条\"观察窗未闭合且尚未走完 50% 距离\"的删失样本，尚未到期即被记为失败 ⇒ 系统性偏低，属保守下界）/ 对称成熟口径=27.5（只计窗口已闭合者、达成与否一视同仁 ⇒ 无删失偏差，但仅代表成熟期那一段行情）；另有 11 条\"未到期但已达成\"<b>不进任何比率</b>——并入会使近期样本只剩成功者，实测把当月命中率虚高成 100%，故废弃该口径。零信息基线 同期=19.0 / 全历史=31.2（均已按成熟度对齐，只取未来 w 天完整的起算点；修正前同期基线系 w>60 时完整窗口占比为 0 的伪值）。两口径都不是真值（下界 vs 成熟期代表），须并列判读。旧口径只问\"未来是否曾高于预测日收盘\"，与目标价无关（同日同 side 恒定）、零信息基线即 94~99%，无判别力已弃用。②<b>band 触达率</b>：已实现口径=69.7（分母仅含已解决样本——命中当天可判定、未命中须等窗口闭合，被命中富集故系统性偏高）；全量口径=40.9、对称成熟口径=61.5 方可解释。③<b>精确命中率</b>(真实目标价位)=60.0，其中 156 条为\"目标价在预测当日已被自身收盘满足\"的重言式样本 → 去平凡后=34.8。④<b>精确价位精度(#782)</b>：中位偏差 7.66%（↑overshoot 冲过目标 / ↓undershoot 够不到），±5%达标率 49.0。当前 301 个目标观察窗未闭合、323 个已成熟(窗口闭合)。"
+    "note": "回测诚实化(R822/R826)五口径：①<b>方向推进率 双口径(R826)</b>：全窗口口径=13.8（含 375 条\"观察窗未闭合且尚未走完 50% 距离\"的删失样本，尚未到期即被记为失败 ⇒ 系统性偏低，属保守下界）/ 对称成熟口径=27.5（只计窗口已闭合者、达成与否一视同仁 ⇒ 无删失偏差，但仅代表成熟期那一段行情）；另有 10 条\"未到期但已达成\"<b>不进任何比率</b>——并入会使近期样本只剩成功者，实测把当月命中率虚高成 100%，故废弃该口径。零信息基线 同期=18.9 / 全历史=31.0（均已按成熟度对齐，只取未来 w 天完整的起算点；修正前同期基线系 w>60 时完整窗口占比为 0 的伪值）。两口径都不是真值（下界 vs 成熟期代表），须并列判读。旧口径只问\"未来是否曾高于预测日收盘\"，与目标价无关（同日同 side 恒定）、零信息基线即 94~99%，无判别力已弃用。②<b>band 触达率</b>：已实现口径=69.6（分母仅含已解决样本——命中当天可判定、未命中须等窗口闭合，被命中富集故系统性偏高）；全量口径=40.8、对称成熟口径=61.4 方可解释。③<b>精确命中率</b>(真实目标价位)=60.0，其中 159 条为\"目标价在预测当日已被自身收盘满足\"的重言式样本 → 去平凡后=34.5。④<b>精确价位精度(#782)</b>：中位偏差 7.66%（↑overshoot 冲过目标 / ↓undershoot 够不到），±5%达标率 49.0。当前 305 个目标观察窗未闭合、327 个已成熟(窗口闭合)。"
   },
   "accuracy_status": "REVIEW",
   "sentiment": {
@@ -190,7 +190,7 @@
     "source": "data/sentiment.json",
     "score": null,
     "label": null,
-    "asOf": "2026-11-30 16:01:49"
+    "asOf": "2026-12-01 16:01:25"
   },
   "error": null
 }
