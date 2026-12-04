@@ -1,7 +1,7 @@
 {
   "schema": "a-share-fib-quality-cert/v1",
-  "generated_at": "2026-12-04T08:02:48Z",
-  "data_last_date": "2026-12-04 16:01:25",
+  "generated_at": "2026-12-04T10:03:06Z",
+  "data_last_date": "2026-12-04 18:01:41",
   "engine": {
     "driftConf": 0.6,
     "bandScale": 1.15,
@@ -190,7 +190,7 @@
     "source": "data/sentiment.json",
     "score": null,
     "label": null,
-    "asOf": "2026-12-04 16:01:25"
+    "asOf": "2026-12-04 18:01:41"
   },
   "error": null
 }

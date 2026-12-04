@@ -60,7 +60,7 @@
   "dataWindowFrom": "2021-08-05",
   "dataWindowTo": "2026-12-04",
   "dataSource": "tencent",
-  "dataSourceRows": 1301,
+  "dataSourceRows": 1300,
   "dirDistanceBands": [
     {
       "lo": 0.5,

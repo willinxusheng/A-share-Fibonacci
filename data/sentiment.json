@@ -1,9 +1,9 @@
 {
   "schema": "a-share-fib-sentiment/v3",
-  "generated_at": "2026-12-04T08:02:48Z",
+  "generated_at": "2026-12-04T10:03:06Z",
   "mode": "monitor_only",
   "error": null,
-  "asOf": "2026-12-04 16:01:25",
+  "asOf": "2026-12-04 18:01:41",
   "history": [
     {
       "date": "2022-08-16",
