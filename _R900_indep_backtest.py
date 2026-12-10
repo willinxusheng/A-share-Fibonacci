@@ -110,11 +110,26 @@ def wilson(k, n, z=1.96):
 
 
 def binom_p(k, n, p0):
-    """单侧二项检验 P(X<=k | p0)（检验引擎是否优于基线）。纯标准库。"""
+    """左尾单侧二项检验 P(X<=k | p0)：小 → 观测命中率显著【低于】基线。纯标准库。"""
     if not n:
         return None
     s = 0.0
     for i in range(k + 1):
+        s += math.comb(n, i) * (p0 ** i) * ((1 - p0) ** (n - i))
+    return round(s, 4)
+
+
+def binom_p_upper(k, n, p0):
+    """右尾单侧二项检验 P(X>=k | p0)：小 → 观测命中率显著【高于】基线。纯标准库。
+
+    R908 修复：旧版只有左尾 P(X<=k)，打印逻辑却把 P<0.05 解读成「显著优于」，
+    方向完全写反（P(X<=k) 小表示显著劣于）。保留左尾字段兼容，新增右尾字段，
+    由调用方按「左尾小=劣于 / 右尾小=优于 / 否则不显著」判定。
+    """
+    if not n:
+        return None
+    s = 0.0
+    for i in range(k, n + 1):
         s += math.comb(n, i) * (p0 ** i) * ((1 - p0) ** (n - i))
     return round(s, 4)
 
@@ -281,10 +296,13 @@ def main():
     res["blockRepCI"] = wilson(k_blk, len(rep))
     if base_same is not None and len(rep):
         res["binom_p_vs_same"] = binom_p(k_blk, len(rep), base_same / 100.0)
+        res["binom_p_upper_vs_same"] = binom_p_upper(k_blk, len(rep), base_same / 100.0)
     if base_hist is not None and len(rep):
         res["binom_p_vs_hist"] = binom_p(k_blk, len(rep), base_hist / 100.0)
+        res["binom_p_upper_vs_hist"] = binom_p_upper(k_blk, len(rep), base_hist / 100.0)
     if len(rep):
         res["binom_p_vs_50"] = binom_p(k_blk, len(rep), 0.5)
+        res["binom_p_upper_vs_50"] = binom_p_upper(k_blk, len(rep), 0.5)
 
     # ---- 6. 分 key 明细 ----
     per = defaultdict(lambda: {"n": 0, "hit": 0, "mat": 0, "mhit": 0,
@@ -361,11 +379,18 @@ def main():
           " → 越高说明行与行高度相关，按行算 n 是虚的")
     print(f"  块级代表命中率           {res['blockRepRate']}%（n={res['blockRepN']}，95%CI {res['blockRepCI']}）")
     for tag, label in (("same", "同期基线"), ("hist", "全历史基线"), ("50", "50%")):
-        k = "binom_p_vs_" + tag
-        if k in res and res[k] is not None:
-            verdict = "证据不足以判定（不显著）" if res[k] >= 0.05 else (
-                "显著【劣于】对照" if tag != "50" and res[k] < 0.5 else "显著【优于】对照")
-            print(f"  块级二项检验 vs {label:<10} P(X<=k) = {res[k]:<7} → {verdict}")
+        kl = "binom_p_vs_" + tag
+        ku = "binom_p_upper_vs_" + tag
+        if kl in res and res[kl] is not None:
+            pl, pu = res[kl], res[ku]
+            # R908：左尾小=观测显著低于基线（劣于）；右尾小=观测显著高于基线（优于）
+            if pl < 0.05:
+                verdict = "显著【劣于】对照（观测命中率低于基线）"
+            elif pu < 0.05:
+                verdict = "显著【优于】对照（观测命中率高于基线）"
+            else:
+                verdict = "证据不足以判定（不显著）"
+            print(f"  块级二项检验 vs {label:<10} 左尾P(X<=k)={pl:<7} 右尾P(X>=k)={pu:<7} → {verdict}")
     print()
     print("── 4. 分 key 明细（成熟口径）──")
     print(f"  {'key':<12}{'可判':>5}{'成熟':>5}{'命中':>7}{'同期基':>7}{'对同期':>8}{'全历基':>7}{'目标距':>7}{'精确':>7}")

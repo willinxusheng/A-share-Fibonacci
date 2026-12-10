@@ -68,10 +68,15 @@ def git_snapshots():
         td = asof[:10]
         if td in snaps:
             continue
+        fb = d.get("forecastBand") or {}
         snaps[td] = {
             "asof": td,
             "commit": h[:8],
             "today": (d.get("today") or {}).get("score"),
+            "d20": ((d.get("today") or {}).get("sentimentChange") or {}).get("d20"),
+            "inertiaMaxPts": fb.get("inertiaMaxPts"),
+            "confMult": fb.get("confMult"),
+            "inertiaTau": fb.get("inertiaTau"),
             "forecast": [(f.get("date"), f.get("score")) for f in fc if f.get("date") and f.get("score") is not None],
             "hist_tail20": [h0.get("score") for h0 in hist[-20:] if h0.get("score") is not None],
         }
@@ -123,6 +128,7 @@ def main():
 
     # 成熟点池：每条 = (asof, horizon, pred, actual, today, base_mean, jump, pred0)
     points = []
+    inertia_points = []  # R908 惯性阻尼 A/B：(pred, actual, bump, horizon)
     snap_stats = []
     for td, s in sorted(snaps.items()):
         today = s["today"]
@@ -133,8 +139,13 @@ def main():
         if not fc:
             continue
         jump = abs(fc[0][1] - today)
+        d20 = s.get("d20")
+        imp = s.get("inertiaMaxPts") or 8.0
+        cm = s.get("confMult") or 1.0
+        tau = s.get("inertiaTau") or 15.0
+        edge = max(-1.0, min(1.0, d20 / 10.0)) if d20 is not None else 0.0
         local = []
-        for d, pred in fc:
+        for k, (d, pred) in enumerate(fc):
             if d not in hmap:
                 continue
             actual = hmap[d]
@@ -142,6 +153,9 @@ def main():
             if h <= 0:
                 continue
             local.append((td, h, pred, actual, today, base_mean, jump, fc[0][1]))
+            # R908：惯性层在代码中是线性叠加且参数透明，可精确反事实
+            bump = edge * imp * cm * math.exp(-(k + 1) / tau)
+            inertia_points.append((pred, actual, bump, h))
         if not local:
             continue
         snap_stats.append({"asof": td, "jump": jump, "n": len(local),
@@ -240,6 +254,23 @@ def main():
     print("  快照 MAE 中位数=%.2f  均值=%.2f  最差=%.2f"
           % (statistics.median(sms), statistics.mean(sms), max(sms)))
 
+    # 6) R908 惯性阻尼 A/B：惯性层线性叠加且参数透明，可精确反事实 forecast'=pred-λ*bump
+    print("\n── 6. 惯性阻尼 A/B（λ=0 保留当前层；λ>0 逐步削弱惯性层）──")
+    lambdas = [0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5]
+    base_mae = mae([abs(p - a) for p, a, b, h in inertia_points])
+    inertia_scan = []
+    best_lam, best_mae = 0.0, base_mae
+    for lam in lambdas:
+        mm = mae([abs(p - lam * b - a) for p, a, b, h in inertia_points])
+        inertia_scan.append((lam, mm))
+        if mm < best_mae:
+            best_lam, best_mae = lam, mm
+        print("  λ=%4.2f  MAE=%6.3f  相对λ=0 %+6.3f" % (lam, mm, mm - base_mae))
+    print("  → 最优 λ=%.2f；%s" % (
+        best_lam,
+        "保留当前惯性层 ✅（任何削弱都恶化 MAE）" if best_lam == 0.0 else
+        "削弱惯性层可降 MAE %.3f 分，候选进一步验证 ⚠️" % (base_mae - best_mae)))
+
     # 保存证据文件
     out = {
         "asOf": cur.get("asOf"),
@@ -254,6 +285,9 @@ def main():
         },
         "firstDirHit": {"n": valid, "hit": hit, "ci95": [round(lo, 4), round(hi, 4)]},
         "byJump": {k: {"n": len(byj.get(k, [])), "mae": round(mae([p[2] - p[3] for p in byj.get(k, [])]), 3) if byj.get(k) else None} for k in ["跳变<=3", "跳变3-6", "跳变6-10", "跳变>10"]},
+        "inertiaDampingAB": {"baseMAE": round(base_mae, 3), "bestLambda": best_lam,
+                             "bestMAE": round(best_mae, 3),
+                             "scan": [{"lambda": l, "mae": round(m, 3)} for l, m in inertia_scan]},
     }
     # 铁律：data/ 由 CI 独家写盘，本地只读。证据文件写到 /tmp，不进仓库、不碰 data/。
     op = "/tmp/r906_forecast_harness.json"
