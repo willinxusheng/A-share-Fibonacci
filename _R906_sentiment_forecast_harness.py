@@ -34,6 +34,9 @@ REPO = os.path.dirname(os.path.abspath(__file__))
 # R909：R905（2026-11-20）修复了预测动量衔接量纲分裂。此前快照含已知 bug，
 # 不能与当前代码快照混池做参数决策；所有 A/B 必须同时给出当前代码子集。
 CURRENT_CODE_CUTOFF = "2026-11-20"
+# R910：生产惯性层改为非对称（升温日关闭、降温日保留）。R905~R909 快照是对称惯性版，
+# 用作“非对称改造”的验证样本；R910+ 快照是实盘版，单独监控，禁止混池。
+INERTIA_ASYM_CUTOFF = "2026-12-19"
 
 
 def load_json(path):
@@ -132,8 +135,9 @@ def main():
 
     # 成熟点池：每条 = (asof, horizon, pred, actual, today, base_mean, jump, pred0)
     points = []
-    inertia_points = []  # R908 惯性阻尼 A/B（全历史混合代码版）：(pred, actual, bump, horizon)
-    inertia_current = []  # R909 仅 R905 后当前代码快照，供参数决策
+    inertia_points = []      # R908 全历史混合代码版：(pred, actual, bump, horizon)
+    inertia_validation = []  # R905~R909 对称惯性版，用于验证 R910 非对称改造
+    inertia_live = []        # R910+ 非对称惯性实盘版，单独监控
     snap_stats = []
     for td, s in sorted(snaps.items()):
         today = s["today"]
@@ -161,8 +165,12 @@ def main():
             # R908：惯性层在代码中是线性叠加且参数透明，可精确反事实
             bump = edge * imp * cm * math.exp(-(k + 1) / tau)
             inertia_points.append((pred, actual, bump, h))
-            if td >= CURRENT_CODE_CUTOFF:
-                inertia_current.append((pred, actual, bump, h))
+            if CURRENT_CODE_CUTOFF <= td < INERTIA_ASYM_CUTOFF:
+                inertia_validation.append((pred, actual, bump, h, d20))
+            elif td >= INERTIA_ASYM_CUTOFF:
+                # R910 实盘：升温日增益 0，降温日保留原 bump
+                live_bump = 0.0 if (d20 or 0.0) > 0 else bump
+                inertia_live.append((pred, actual, live_bump, h, d20))
         if not local:
             continue
         snap_stats.append({"asof": td, "jump": jump, "n": len(local),
@@ -261,8 +269,9 @@ def main():
     print("  快照 MAE 中位数=%.2f  均值=%.2f  最差=%.2f"
           % (statistics.median(sms), statistics.mean(sms), max(sms)))
 
-    # 6) R908/R909 惯性阻尼 A/B：惯性层线性叠加且参数透明，可精确反事实 forecast'=pred-λ*bump。
-    # R909 关键修复：R905 前的快照含已知动量量纲 bug，混池会污染参数决策；必须单列当前代码子集。
+    # 6) R908/R909/R910 惯性层 A/B：线性叠加且参数透明，可精确反事实 forecast'=pred−λ*bump。
+    # 版本隔离：R905 前旧代码不用于决策；R905~R909 对称惯性版验证 R910 非对称改造；
+    # R910+ 实盘版单独监控，绝不混池。
     print("\n── 6. 惯性阻尼 A/B（λ=0 保留当前层；λ>0 逐步削弱惯性层）──")
     lambdas = [0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5]
 
@@ -278,18 +287,33 @@ def main():
     for lam, mm in inertia_scan:
         print("    λ=%4.2f  MAE=%6.3f  相对λ=0 %+6.3f" % (lam, mm, mm - base_mae))
 
-    current_base, current_best_lam, current_best, current_scan = scan_inertia(inertia_current)
-    print("  R905 后当前代码版 n=%d：λ=0 MAE=%.3f，最优 λ=%.2f MAE=%.3f"
-          % (len(inertia_current), current_base, current_best_lam, current_best))
-    for lam, mm in current_scan:
-        print("    λ=%4.2f  MAE=%6.3f  相对λ=0 %+6.3f" % (lam, mm, mm - current_base))
-    if len(inertia_current) < 200:
-        print("  ⚠️ 当前代码子集不足 200 点：只能作为监控信号，不足以据此修改生产参数。")
-    elif current_best_lam == 0.0:
-        print("  → 当前代码版仍支持保留惯性层 ✅")
-    else:
-        print("  → 当前代码版提示削弱惯性层可降 MAE %.3f 分，需更多样本与分时段验证 ⚠️"
-              % (current_base - current_best))
+    val_base, val_best_lam, val_best, val_scan = scan_inertia(
+        [(p, a, b, h) for p, a, b, h, d in inertia_validation])
+    print("  R905~R909 对称惯性验证版 n=%d：λ=0 MAE=%.3f，最优 λ=%.2f MAE=%.3f"
+          % (len(inertia_validation), val_base, val_best_lam, val_best))
+
+    # R910 非对称候选：升温日关闭惯性、降温日保留（对称版验证样本上的精确反事实）
+    def mae_asym(rows):
+        if not rows:
+            return None
+        err = 0.0
+        for p, a, b, h, d in rows:
+            adj = p - b if (d or 0.0) > 0 else p
+            err += abs(adj - a)
+        return err / len(rows)
+
+    asym_mae = mae_asym(inertia_validation)
+    if asym_mae is not None:
+        print("  R910 非对称候选（升温关/降温留）MAE=%.3f，相对对称版 %+6.3f"
+              % (asym_mae, asym_mae - val_base))
+        if len(inertia_validation) >= 200 and asym_mae < val_base:
+            print("  → 验证样本足够且支持 R910 非对称改造 ✅")
+        else:
+            print("  ⚠️ 验证样本不足或方向未确认，非对称改造不可作为定论")
+
+    print("  R910+ 实盘非对称版 n=%d：MAE=%s（单独监控，不与历史版混池）"
+          % (len(inertia_live), ("%.3f" % mae([abs(p - a) for p, a, b, h, d in inertia_live]))
+             if inertia_live else "N/A"))
 
     # 保存证据文件
     out = {
@@ -311,12 +335,21 @@ def main():
                 "bestLambda": best_lam, "bestMAE": round(best_mae, 3),
                 "scan": [{"lambda": l, "mae": round(m, 3)} for l, m in inertia_scan],
             },
-            "currentCodeSince": CURRENT_CODE_CUTOFF,
-            "currentCode": {
-                "n": len(inertia_current), "baseMAE": round(current_base, 3),
-                "bestLambda": current_best_lam, "bestMAE": round(current_best, 3),
-                "sufficientForDecision": len(inertia_current) >= 200,
-                "scan": [{"lambda": l, "mae": round(m, 3)} for l, m in current_scan],
+            "validationSymmetricInertia": {
+                "since": CURRENT_CODE_CUTOFF, "untilExclusive": INERTIA_ASYM_CUTOFF,
+                "n": len(inertia_validation), "baseMAE": round(val_base, 3),
+                "bestLambda": val_best_lam, "bestMAE": round(val_best, 3),
+                "scan": [{"lambda": l, "mae": round(m, 3)} for l, m in val_scan],
+            },
+            "asymmetricProposal": {
+                "n": len(inertia_validation), "mae": round(asym_mae, 3) if asym_mae is not None else None,
+                "deltaVsSymmetric": round(asym_mae - val_base, 3) if asym_mae is not None else None,
+                "sufficientForDecision": len(inertia_validation) >= 200,
+            },
+            "liveAsymmetricInertia": {
+                "since": INERTIA_ASYM_CUTOFF, "n": len(inertia_live),
+                "mae": round(mae([abs(p - a) for p, a, b, h, d in inertia_live]), 3)
+                       if inertia_live else None,
             },
         },
     }

@@ -64,6 +64,12 @@ import datetime
 import math
 
 REPO = os.path.dirname(os.path.abspath(__file__))
+
+# R910 非对称惯性增益（模块级单一真值：_compute_forecast 与 forecastBand 共享）
+# 实证（R905~R909 对称惯性版 210 点/20 快照）：升温日惯性使 MAE +4.355，
+# 降温日惯性使 MAE -1.230；快照级 bootstrap 非对称改造 Δ=-2.913（95%CI -4.22~-1.41）。
+_INERTIA_POS_GAIN = 0.0   # 升温日关闭惯性外推
+_INERTIA_NEG_GAIN = 1.0   # 降温日保留惯性
 DATA_JS = os.path.join(REPO, "data", "data.js")
 OUT_JSON = os.path.join(REPO, "data", "sentiment.json")
 
@@ -993,9 +999,14 @@ def _compute_forecast(D, hist_std=None, regime=None, center=None,
         if _conf is not None else 1.0
     # R132b Δ 动量惯性近端偏置：情绪自相关——今天 Δ20 升/降的方向短期往往延续。
     # _INERTIA_TAU 控制衰减快慢（近端最强、远端归零），_INERTIA_MAX_PTS 为近端最大偏置点数。
+    # R910 非对称修正：R909 harness 在 R905 后当前代码版 210 点（20 快照）实证发现，
+    # 正 Δ20（升温）惯性使 MAE +4.355，负 Δ20（降温）惯性使 MAE -1.230 ——
+    # 方向不对称。故升温时关闭惯性、降温时保留（快照级 bootstrap Δ=-2.913，95%CI -4.22~-1.41）。
     _INERTIA_TAU = 15.0
     _INERTIA_MAX_PTS = 8.0
     _d20_edge = _clamp((today_d20 or 0.0) / 10.0, -1.0, 1.0)  # Δ20=+10 → +1(强升温)，-10 → -1
+    _inertia_gain = (_INERTIA_POS_GAIN if (today_d20 or 0.0) > 0 else
+                     _INERTIA_NEG_GAIN if (today_d20 or 0.0) < 0 else 1.0)
     # R133a 共振方向调制：verdict 方向 → 极端区逆势修正权重倍率。
     # 『共振(顺势有效)』=趋势延续强（高情绪后涨/低情绪后跌），与逆势修正方向冲突→×0.5 保守；
     # 『背离(信号分裂)』=方向不明→×0.5 保守；『共振(逆势有效)』或缺失→×1.0 维持。
@@ -1147,11 +1158,12 @@ def _compute_forecast(D, hist_std=None, regime=None, center=None,
             _sdecay = math.exp(-(idx + 1) / _STATE_TAU)  # 近端最强、远端归零（快衰减，不用数据驱动 _REV_TAU）
             _bump = _edge * _STATE_BIAS_W * _CONF_MULT * _STATE_MAX_PTS * _sdecay
             score = _clamp(score + _bump, 0.0, 100.0)
-        # R132b Δ 动量惯性近端偏置：情绪自相关——今天 Δ20 升/降方向短期往往延续。
-        # 近端按 Δ20 方向小幅惯性偏置（随 horizon 指数衰减），与 R130c 象限胜率正交。
+        # R132b/R910 Δ 动量惯性近端偏置：情绪自相关——今天 Δ20 升/降方向短期往往延续。
+        # R910 起改为非对称：升温日增益 0（不外推），降温日增益 1（保留），随 horizon 指数衰减；
+        # 与 R130c 象限胜率正交。透明参数见 forecastBand.inertiaPosGain/inertiaNegGain。
         if today_d20 is not None:
             _idecay = math.exp(-(idx + 1) / _INERTIA_TAU)
-            _ibump = _d20_edge * _INERTIA_MAX_PTS * _idecay
+            _ibump = _d20_edge * _INERTIA_MAX_PTS * _inertia_gain * _idecay
             score = _clamp(score + _ibump, 0.0, 100.0)
         score = round(_clamp(score, 0.0, 100.0), 1)
         # #666 经验置信带：随 horizon √扩张、熊市态额外放大；R130b 漂移期带宽 ×_DRIFT_MULT；
@@ -1389,7 +1401,9 @@ def main():
             "posPctUsed": (round(_pospct_used, 2) if _pospct_used is not None else None),
             "inertiaTau": 15.0,
             "inertiaMaxPts": 8.0,
-            "inertiaMethod": "近端按今日Δ20方向做情绪自相关惯性偏置(Δ20=+10→上修最多8分、-10→下修，随horizon指数衰减)，与R130c象限胜率正交",
+            "inertiaPosGain": _INERTIA_POS_GAIN,
+            "inertiaNegGain": _INERTIA_NEG_GAIN,
+            "inertiaMethod": "R910 非对称惯性：降温日按今日Δ20做情绪自相关惯性(Δ20=-10→下修最多8分)，升温日增益0不外推；均随horizon指数衰减，与R130c象限胜率正交",
             "note": ("预测为路径派生单点；本带按「滚动感知波动率」打底（近60日std=%.1f 与全局std=%.1f 混合=%.1f）、"
                      "随预测 horizon √扩张、熊市态额外×1.15，将「假精确单点」变为「诚实区间」；区间半宽上限14分、下限1分，"
                      "近端带宽跟随当前湍流度（近期更平静→更窄）；(R128) 预测 score 水平随 horizon 向历史中枢(%.1f) "
@@ -1403,7 +1417,8 @@ def main():
                      "③路径波动感知带宽(局部vs全程波动比，放大上限×%.1f)，路径高风险段不误报为精确。"
                      "(R132) 经验信号调制：①共识置信度(多窗口共振agree/total=%s)调制方向修正权重(confMult=%.2f，"
                      "共振放大/背离保守，不动R128中枢回归)；②Δ20动量惯性近端偏置(inertiaMaxPts=%.0f分，"
-                     "今日Δ20=%s方向短期延续、随horizon衰减)，与R130c象限胜率正交。"
+                     "今日Δ20=%s方向短期延续、随horizon衰减)，与R130c象限胜率正交；"
+                     "(R910) 非对称修正：升温日惯性增益%.1f、降温日%.1f（R905后210点实证升温外推恶化MAE）。"
                      "(R133) 信号方向调制：①共振方向(verdict=%s)调制极端区逆势修正(顺势有效/背离→×%.1f保守，"
                      "防趋势延续时逆势修正方向错误；逆势有效维持)；②近端微调优先用分regime条件胜率"
                      "(regimeWin.posPct=%s·N=%s，更贴合当前%s态，缺失回退全局posPct=%s·N=%s)。"
@@ -1419,6 +1434,7 @@ def main():
                           _mom_win_eff, 1.6,
                           (str(_conf_val) if _conf_val is not None else "N/A"), _conf_mult_val, 8.0,
                           (("%+.1f" % _hs0) if _hs0 is not None else "N/A"),
+                          _INERTIA_POS_GAIN, _INERTIA_NEG_GAIN,
                           (str(_verdict_val) if _verdict_val is not None else "N/A"), _verdict_mult_val,
                           (str(_rw_pospct) if _rw_pospct is not None else "N/A"),
                           (str(_rw_n) if _rw_n is not None else "N/A"),
@@ -1495,7 +1511,7 @@ def main():
                        "R129：在 R125 基础上把已验证诊断『反馈进 forecast 方向修正』而非仅展示——极值反转概率驱动极端区逆势回归、分regime均衡中枢驱动远端条件偏置，使预测方向带经验修正；透明参数见 forecastBand.regimeBiasCenter/regimeBiasW/extremeBiasW/extremeBiasMethod。"
                        "R130：在 R129 基础上对 forecast 做『预测自适应增强』——①最优逆势窗口H驱动回归时标(数据驱动tau，H小回归快/H大回归慢，贴合当前逆势周期)；②regime漂移期置信带宽×1.2、远端回归上限0.5→0.35(不确定期更谦卑，不锚定漂移中枢)；③近端按当前状态象限历史上涨概率posPct微调(权重0.15随horizon衰减、仅N>=20生效，与远端中枢回归正交)；透明参数见 forecastBand.revertTauEff/driftMult/stateBiasW/stateBiasMethod。"
                        "R131：在 R130 基础上对 forecast 做『路径派生诚实化』——①动量回看窗口由最优窗口H驱动(momWinEff，H大→慢变趋势→回看长，与R130a同源)；②未来均线随horizon向路径价均值回归(maRevertTau=60日)，远端牛熊位置回归中性、不再被clamp钉死在±1；③路径波动感知置信带(局部vs全程波动比，放大上限×1.6)，路径高风险段不误报为精确；透明参数见 forecastBand.momWinEff/maRevertTau/pathVolMultMax/pathVolMethod。"
-                       "R132：在 R131 基础上对 forecast 做『经验信号调制』——①共识置信度调制(多窗口共振agree/total∈[0,1]→方向修正权重×confMult∈[0.5,1.5]，共振放大/背离保守，只在方向修正层生效、不动R128中枢回归)；②Δ20动量惯性近端偏置(情绪自相关——今日Δ20升/降方向短期延续，近端按Δ20方向小幅偏置、随horizon指数衰减，与R130c象限历史胜率正交)；透明参数见 forecastBand.consensusConf/confMult/inertiaTau/inertiaMaxPts/inertiaMethod。"
+                       "R132：在 R131 基础上对 forecast 做『经验信号调制』——①共识置信度调制(多窗口共振agree/total∈[0,1]→方向修正权重×confMult∈[0.5,1.5]，共振放大/背离保守，只在方向修正层生效、不动R128中枢回归)；②Δ20动量惯性近端偏置(情绪自相关——近端按Δ20方向小幅偏置、随horizon指数衰减，与R130c象限历史胜率正交；R910 非对称化：升温日增益0、降温日增益1)；透明参数见 forecastBand.consensusConf/confMult/inertiaTau/inertiaMaxPts/inertiaPosGain/inertiaNegGain/inertiaMethod。"
                        "R133：在 R132 基础上对 forecast 做『信号方向调制』——①共振方向调制(consensus.verdict=共振(顺势有效)表示高情绪后涨/低情绪后跌的趋势延续强，此时极端区逆势修正方向可能相反→修正权重×0.5保守化防方向性错误；背离亦×0.5；逆势有效维持)；②近端微调优先用分regime条件胜率regimeWin.posPct(当前牛/熊态下该组合状态的条件胜率，R125已验证熊市态中升51%%>全样本47%%，更贴合当前regime；N>=20生效，缺失回退全局posPct)；透明参数见 forecastBand.verdict/verdictMult/regimeWinN/posPctUsed。"
                        "R142：在 R133 基础上做『分regime滚动分位归一抗漂移』——熊/牛regime情绪中枢系统性差~19点(bear 42.6/bull 61.7)，全局分位在牛熊切换时语义失真；故对今日与history逐点改算『同regime近250日滚动分位 regimePct』(仅与同regime样本比，抗中枢系统差)，直接回答『当前情绪在当下牛熊态内有多极端』；并据此调制R140 regime水平位移权重levelW(今日已处regime极端区则减力防过度修正、regime中位维持满权0.35，clamp下限0.3)，使预测在牛熊切换时更稳。history逐点含regimePct、today含regimePct；透明参数见 forecastBand.regimePctileToday/regimePctileMethod/levelWMod。"
                        "R905：修复 forecast 动量衔接处量纲分裂——旧逻辑 idx<momWinEff 时以『今日收盘』兜底，使近端动量=1日路径涨幅、而历史已实现动量=20日区间，同一/8除数下不可比，实证连续两周『今日→明日』无市场原因跳变恒+11.0分(插桩分解：+6.3动量量纲差+其余近端校准栈)；现改为窗口恒为 momWinEff 个交易日区间、不足部分向真实历史收盘延伸，近端与今日实现值连续、远端口径不变。"
