@@ -59,8 +59,8 @@
   "dataWindowRows": 1302,
   "dataWindowFrom": "2021-08-05",
   "dataWindowTo": "2026-12-18",
-  "dataSource": "tencent",
-  "dataSourceRows": 1301,
+  "dataSource": "eastmoney",
+  "dataSourceRows": 1302,
   "dirDistanceBands": [
     {
       "lo": 0.5,
