@@ -854,3 +854,12 @@
 {"date": "2026-12-22", "key": "子浪ⅲ", "cat": "subwave", "side": "sell", "price": 4372.03, "expDays": 59.0, "baseCase": true, "conditional": false}
 {"date": "2026-12-22", "key": "子浪ⅳ", "cat": "subwave", "side": "buy", "price": 4178.48, "expDays": 74.0, "baseCase": true, "conditional": false}
 {"date": "2026-12-22", "key": "子浪ⅴ", "cat": "subwave", "side": "sell", "price": 4493.94, "expDays": 89.0, "baseCase": true, "conditional": false}
+{"date": "2026-12-23", "key": "卖① 保守兑现", "cat": "sellTarget", "side": "sell", "price": 4493.94, "expDays": 92.0, "baseCase": true, "conditional": false}
+{"date": "2026-12-23", "key": "卖② 标准兑现", "cat": "sellTarget", "side": "sell", "price": 4725.81, "expDays": 125.0, "baseCase": true, "conditional": false}
+{"date": "2026-12-23", "key": "卖③ 激进兑现", "cat": "sellTarget", "side": "sell", "price": 5334.35, "expDays": 180.0, "baseCase": true, "conditional": false}
+{"date": "2026-12-23", "key": "浪⑤起", "cat": "subwave", "side": "buy", "price": 3741.11, "expDays": 10.0, "baseCase": true, "conditional": false}
+{"date": "2026-12-23", "key": "子浪ⅰ", "cat": "subwave", "side": "hold", "price": 4056.57, "expDays": 15.0, "baseCase": true, "conditional": false}
+{"date": "2026-12-23", "key": "子浪ⅱ", "cat": "subwave", "side": "buy", "price": 3861.62, "expDays": 31.0, "baseCase": true, "conditional": false}
+{"date": "2026-12-23", "key": "子浪ⅲ", "cat": "subwave", "side": "sell", "price": 4372.03, "expDays": 61.0, "baseCase": true, "conditional": false}
+{"date": "2026-12-23", "key": "子浪ⅳ", "cat": "subwave", "side": "buy", "price": 4178.48, "expDays": 76.0, "baseCase": true, "conditional": false}
+{"date": "2026-12-23", "key": "子浪ⅴ", "cat": "subwave", "side": "sell", "price": 4493.94, "expDays": 92.0, "baseCase": true, "conditional": false}
