@@ -1,8 +1,8 @@
 window.CHANLUN_VIEW = {
   "symbol": "sh000001",
   "name": "上证指数",
-  "lastDate": "2026-12-23",
-  "lastClose": 3578.63,
+  "lastDate": "2026-12-24",
+  "lastClose": 3583.72,
   "scenario": "背驰见底机会",
   "confidence": 34,
   "adaptiveHorizon": 30,
@@ -10,43 +10,43 @@ window.CHANLUN_VIEW = {
     {
       "t": 8,
       "main": 3633.08,
-      "med": 3585.05,
-      "lo": 3379.88,
-      "hi": 3897.07
+      "med": 3590.16,
+      "lo": 3384.7,
+      "hi": 3902.63
     },
     {
       "t": 15,
       "main": 3648.14,
-      "med": 3591.21,
-      "lo": 3306.82,
-      "hi": 4036.29
+      "med": 3596.35,
+      "lo": 3311.55,
+      "hi": 4042.06
     },
     {
       "t": 20,
       "main": 3681.93,
-      "med": 3595.33,
-      "lo": 3269.42,
-      "hi": 4113.2
+      "med": 3600.48,
+      "lo": 3274.1,
+      "hi": 4119.09
     },
     {
       "t": 30,
       "main": 3757.12,
-      "med": 3604.1,
-      "lo": 3205.29,
-      "hi": 4255.21
+      "med": 3609.27,
+      "lo": 3209.89,
+      "hi": 4261.32
     }
   ],
   "dip": {
     "t": 0,
-    "main": 3578.63,
-    "lo": 3578.63,
-    "hi": 3578.63
+    "main": 3583.72,
+    "lo": 3583.72,
+    "hi": 3583.72
   },
   "tail": {
     "t": 30,
     "main": 3757.12,
-    "hi": 4255.21,
-    "lo": 3205.29
+    "hi": 4261.32,
+    "lo": 3209.89
   },
   "generatedBy": "gen_chanlun_view.py v2 (CI daily refresh from data/sh000001.csv)",
   "klinesSource": "data/sh000001.csv"
