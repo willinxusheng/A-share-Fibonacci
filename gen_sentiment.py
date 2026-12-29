@@ -62,6 +62,7 @@ import json
 import re
 import datetime
 import math
+import subprocess
 
 REPO = os.path.dirname(os.path.abspath(__file__))
 
@@ -72,6 +73,9 @@ _INERTIA_POS_GAIN = 0.0   # 升温日关闭惯性外推
 _INERTIA_NEG_GAIN = 1.0   # 降温日保留惯性
 DATA_JS = os.path.join(REPO, "data", "data.js")
 OUT_JSON = os.path.join(REPO, "data", "sentiment.json")
+# R911：广度没有上游逐日序列，但 CI 每日快照本身是真实观测。持久化后按 as-of 向前填充，
+# 禁止把今日广度套到全部历史（会让历史真值随每次重建漂移，构成回测时间穿越）。
+BREADTH_PATH = os.path.join(REPO, "data", "sentiment_breadth_history.json")
 
 N_HISTORY = 0  # 历史回算窗口：0=全部可用（自第 250 根起有完整 MA250/vol250 预热，约 5 年样本）
 
@@ -208,6 +212,87 @@ def _breadth_adaptive(sub_breadth, src_tags):
     if not src_tags:
         return 0.0  # 全缺失：诚实归零，不偏置
     return _clamp((sub_breadth - 0.5) * 2.0, -1.0, 1.0)
+
+
+def _load_breadth_observations(path=None):
+    """读取不可变的逐日广度观测；损坏/缺失返回空字典，由调用方安全降级。"""
+    path = path or BREADTH_PATH
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+        rows = doc.get("observations") or {}
+        out = {}
+        for day, row in rows.items():
+            if not re.match(r"^\d{4}-\d{2}-\d{2}$", str(day)) or not isinstance(row, dict):
+                continue
+            raw = row.get("raw")
+            if raw is None:
+                continue
+            raw = float(raw)
+            if math.isfinite(raw):
+                out[day] = {"raw": _clamp(raw, 0.0, 1.0),
+                            "available": int(row.get("available") or 0)}
+        return out
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return {}
+
+
+def _seed_breadth_observations_from_git():
+    """首次迁移：从 git 中已发布的情绪快照恢复真实广度观测（最新日期优先，不虚构旧历史）。
+
+    仅当持久化文件不存在时运行；CI checkout fetch-depth=0，本地审计仓库也保留完整历史。
+    更早的缺失日期不回填今日值，而是在历史计算中诚实使用中性广度。
+    """
+    try:
+        commits = subprocess.check_output(
+            ["git", "-C", REPO, "log", "--format=%H", "--max-count=160", "--", "data/sentiment.json"],
+            text=True, stderr=subprocess.DEVNULL, timeout=90).splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    obs = {}
+    for commit in commits:
+        try:
+            doc = json.loads(subprocess.check_output(
+                ["git", "-C", REPO, "show", "%s:data/sentiment.json" % commit],
+                text=True, stderr=subprocess.DEVNULL, timeout=20))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+        hist = doc.get("history") or []
+        if not hist:
+            continue
+        day = hist[-1].get("date")
+        if not isinstance(day, str) or not re.match(r"^\d{4}-\d{2}-\d{2}$", day) or day in obs:
+            continue
+        dim = next((x for x in (doc.get("today") or {}).get("dims", [])
+                    if x.get("name") == "breadth"), None)
+        if not dim or int(dim.get("available") or 0) <= 0:
+            continue
+        vals = [dim.get(k) for k in ("domestic", "cross_market") if dim.get(k) is not None]
+        if vals:
+            obs[day] = {"raw": _clamp(sum(float(v) for v in vals) / len(vals), 0.0, 1.0),
+                        "available": len(vals)}
+    return obs
+
+
+def _save_breadth_observations(observations, path=None):
+    path = path or BREADTH_PATH
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"schema": "a-share-fib-breadth-history/v1",
+                   "observations": {k: observations[k] for k in sorted(observations)}},
+                  f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
+
+
+def _breadth_asof(day, observations):
+    """返回截至 day 最近一次真实观测；无历史观测时中性 0.5，绝不使用未来值。"""
+    eligible = [d for d in observations if d <= day]
+    if not eligible:
+        return 0.5, None, 0
+    key = max(eligible)
+    row = observations[key]
+    return row["raw"], key, int(row.get("available") or 0)
 
 
 def _is_a_share_trading_day(d):
@@ -405,10 +490,11 @@ def _daily_hv_series(closes):
     return hv
 
 
-def _compute_history(D):
+def _compute_history(D, breadth_observations=None):
     """全部可用交易日逐日情绪序列（自第 250 根起，保证 MA250/vol250 完整预热）。
 
-    返回 [{date, score, label}, ...]；数据不足 250 根时返回空。
+    R911：广度按「截至当日最近一次真实观测」向前填充；缺失历史使用中性值，
+    不再把当前单日快照套到全部历史。返回 [{date, score, label, breadthAsOf, ...}]。
     """
     k = D.get("kline") or {}
     dates = [str(x) for x in (k.get("dates") or [])]
@@ -417,11 +503,9 @@ def _compute_history(D):
     if len(closes) < 250:
         return []
 
-    # R141：广度历史化约束——当前 data/ 仅 crossMarket.breadth 一个海外可达源且为单值快照，
-    # 无逐日历史序列（R271 涨跌家数约束不可破），故历史回算中广度维度沿用当日可用快照值，
-    # 经 _breadth_adaptive 映射为信号维度（不再 R138 归零）；缺失源不参与。
-    sub_breadth, _bw, _dr, _cr, _btags = _breadth_sub(D)
-    sub_breadth_hist = _breadth_adaptive(sub_breadth, _btags)
+    # R911：只使用 observation.date <= 当前历史日的真实快照，杜绝以今日广度改写历史真值。
+    # 更早日期没有观测时用 raw=0.5（中性），不是拿未来值回填。
+    breadth_observations = breadth_observations or {}
 
     hv = _daily_hv_series(closes)
     _vdiv = _adaptive_volume_divisor(closes, vols)  # R138 数据驱动量能除数（全样本 σ）
@@ -449,9 +533,13 @@ def _compute_history(D):
         pctile = _pctile_rank(hv[i], win) if hv[i] is not None else 50.0
         sub_volat = _clamp(1.0 - pctile / 50.0, -1.0, 1.0)
 
+        breadth_raw, breadth_asof, breadth_avail = _breadth_asof(dates[i], breadth_observations)
+        sub_breadth_hist = _breadth_adaptive(breadth_raw, ["asof"] if breadth_asof else [])
         score = round(_score_from_subs([sub_mom, sub_pos, sub_vol, sub_volat,
                                          sub_breadth_hist]), 1)
-        out.append({"date": dates[i], "score": score})
+        out.append({"date": dates[i], "score": score,
+                    "breadthAsOf": breadth_asof, "breadthRaw": round(breadth_raw, 4),
+                    "breadthAvailable": breadth_avail})
     return out  # 全部可用点（约 5 年），不再截断到 250
 
 
@@ -1200,8 +1288,22 @@ def main():
         D = _load_data()
         out["asOf"] = D.get("fetchedAt") or D.get("updated")
 
+        # R911：先把今日真实广度观测写入持久化序列，再按 as-of 计算历史。
+        # 首次升级从 git 已发布快照迁移；此后每次构建只追加/覆盖同一交易日，历史真值不再漂移。
+        breadth_obs = _load_breadth_observations()
+        if not breadth_obs:
+            breadth_obs = _seed_breadth_observations_from_git()
+        _kdates = [str(x) for x in ((D.get("kline") or {}).get("dates") or [])]
+        if _kdates:
+            _braw, _bavail, _bd, _bc, _btags = _breadth_sub(D)
+            breadth_obs[_kdates[-1]] = {
+                "raw": round(_braw if _bavail > 0 else 0.5, 6),
+                "available": int(_bavail),
+            }
+            _save_breadth_observations(breadth_obs)
+
         # R122a：先算历史序列 → 由历史分布推导动态分位标尺 → 用同一标尺统一重标 today/history/forecast
-        hist = _compute_history(D)
+        hist = _compute_history(D, breadth_obs)
         bounds, scale_mode, scale_pct = _scale_bounds([h["score"] for h in hist])
         for h in hist:
             h["label"] = _label(h["score"], bounds)
@@ -1404,6 +1506,10 @@ def main():
             "inertiaPosGain": _INERTIA_POS_GAIN,
             "inertiaNegGain": _INERTIA_NEG_GAIN,
             "inertiaMethod": "R910 非对称惯性：降温日按今日Δ20做情绪自相关惯性(Δ20=-10→下修最多8分)，升温日增益0不外推；均随horizon指数衰减，与R130c象限胜率正交",
+            "breadthHistoryMode": "R911 as-of 向前填充：历史仅使用当日及之前已发布的广度观测，缺失日期中性0.5；禁止今日快照回填历史",
+            "breadthObsCount": len(breadth_obs),
+            "breadthCoverageStart": min(breadth_obs) if breadth_obs else None,
+            "breadthAsOf": _kdates[-1] if _kdates else None,
             "note": ("预测为路径派生单点；本带按「滚动感知波动率」打底（近60日std=%.1f 与全局std=%.1f 混合=%.1f）、"
                      "随预测 horizon √扩张、熊市态额外×1.15，将「假精确单点」变为「诚实区间」；区间半宽上限14分、下限1分，"
                      "近端带宽跟随当前湍流度（近期更平静→更窄）；(R128) 预测 score 水平随 horizon 向历史中枢(%.1f) "
@@ -1515,6 +1621,7 @@ def main():
                        "R133：在 R132 基础上对 forecast 做『信号方向调制』——①共振方向调制(consensus.verdict=共振(顺势有效)表示高情绪后涨/低情绪后跌的趋势延续强，此时极端区逆势修正方向可能相反→修正权重×0.5保守化防方向性错误；背离亦×0.5；逆势有效维持)；②近端微调优先用分regime条件胜率regimeWin.posPct(当前牛/熊态下该组合状态的条件胜率，R125已验证熊市态中升51%%>全样本47%%，更贴合当前regime；N>=20生效，缺失回退全局posPct)；透明参数见 forecastBand.verdict/verdictMult/regimeWinN/posPctUsed。"
                        "R142：在 R133 基础上做『分regime滚动分位归一抗漂移』——熊/牛regime情绪中枢系统性差~19点(bear 42.6/bull 61.7)，全局分位在牛熊切换时语义失真；故对今日与history逐点改算『同regime近250日滚动分位 regimePct』(仅与同regime样本比，抗中枢系统差)，直接回答『当前情绪在当下牛熊态内有多极端』；并据此调制R140 regime水平位移权重levelW(今日已处regime极端区则减力防过度修正、regime中位维持满权0.35，clamp下限0.3)，使预测在牛熊切换时更稳。history逐点含regimePct、today含regimePct；透明参数见 forecastBand.regimePctileToday/regimePctileMethod/levelWMod。"
                        "R905：修复 forecast 动量衔接处量纲分裂——旧逻辑 idx<momWinEff 时以『今日收盘』兜底，使近端动量=1日路径涨幅、而历史已实现动量=20日区间，同一/8除数下不可比，实证连续两周『今日→明日』无市场原因跳变恒+11.0分(插桩分解：+6.3动量量纲差+其余近端校准栈)；现改为窗口恒为 momWinEff 个交易日区间、不足部分向真实历史收盘延伸，近端与今日实现值连续、远端口径不变。"
+                       "R911：修复广度历史时间穿越——历史情绪只使用当日及之前已发布的广度观测并向前填充，缺失日期中性0.5；今日快照不再改写全部历史，历史分位/regime/回测真值保持 as-of 稳定。"
                        % out["scale"]["mode"])
     except Exception as e:  # 降级：在场但不失真，绝不阻断当日推送
         out["error"] = "gen_sentiment 异常: %s" % e

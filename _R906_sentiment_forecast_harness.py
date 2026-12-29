@@ -128,6 +128,10 @@ def bucket_h(h):
 
 def main():
     cur = load_json(os.path.join(REPO, "data", "sentiment.json"))
+    truth_asof_stable = "as-of" in str((cur.get("forecastBand") or {}).get("breadthHistoryMode") or "")
+    if not truth_asof_stable:
+        print("!! 严重口径警告：当前 history 尚无 R911 as-of 广度字段，真值可能被今日广度改写；")
+        print("   本轮回测只能作旧口径监控，不能用于结论或参数决策。请先由 CI 重建 sentiment。")
     hist = cur["history"]
     hmap = {x["date"]: x["score"] for x in hist}
     hidx = {x["date"]: i for i, x in enumerate(hist)}
@@ -249,6 +253,9 @@ def main():
     firsts = [p for p in points if p[1] == 1]
     hit = 0
     valid = 0
+    actual_signs = []
+    forecast_signs = []
+    d20_signs = []
     for p in firsts:
         _, _, pred, actual, today, *_ = p
         pd_sign = 1 if pred > today else (-1 if pred < today else 0)
@@ -256,12 +263,31 @@ def main():
         if pd_sign == 0 or ad_sign == 0:
             continue
         valid += 1
+        actual_signs.append(ad_sign)
+        forecast_signs.append(pd_sign)
+        d20 = snaps[p[0]].get("d20")
+        if d20 not in (None, 0):
+            d20_signs.append((1 if d20 > 0 else -1, ad_sign))
         if pd_sign == ad_sign:
             hit += 1
     lo, hi = wilson(hit, valid)
     print("  n=%d 命中 %d = %.1f%%（95%%CI %.1f–%.1f）%s"
           % (valid, hit, 100.0 * hit / valid if valid else 0, 100 * lo, 100 * hi,
              "✅优于随机" if valid and lo > 0.5 else "❌与随机不可区分"))
+    # R911：随机不是唯一对照。单边行情里「永远看涨/永远看跌」或 Δ20 延续可能天然高分；
+    # 不与这些同口径基线比较，就会把样本方向分布误当成预测能力。
+    direction_baselines = {
+        "alwaysUp": sum(s == 1 for s in actual_signs),
+        "alwaysDown": sum(s == -1 for s in actual_signs),
+        "d20Persistence": sum(a == b for a, b in d20_signs),
+    }
+    direction_baseline_ns = {"alwaysUp": valid, "alwaysDown": valid,
+                             "d20Persistence": len(d20_signs)}
+    for name, k0 in direction_baselines.items():
+        n0 = direction_baseline_ns[name]
+        r0 = k0 / n0 if n0 else None
+        print("  基线 %-16s %d/%d = %s" % (
+            name, k0, n0, ("%.1f%%" % (100 * r0)) if r0 is not None else "N/A"))
 
     # 5) 按快照聚合（消除同快照内相关性的虚增）
     print("\n── 5. 按快照聚合（每快照一个 MAE，n=%d）──" % len(snap_stats))
@@ -327,7 +353,15 @@ def main():
             "baseMean20": round(m_mean, 3),
             "counterfactualNoJump": round(m_nosm, 3),
         },
+        "truthAsOfStable": truth_asof_stable,
+        "truthMode": (cur.get("forecastBand") or {}).get("breadthHistoryMode"),
         "firstDirHit": {"n": valid, "hit": hit, "ci95": [round(lo, 4), round(hi, 4)]},
+        "firstDirBaselines": {
+            name: {"n": direction_baseline_ns[name], "hit": direction_baselines[name],
+                   "rate": round(direction_baselines[name] / direction_baseline_ns[name], 4)
+                           if direction_baseline_ns[name] else None}
+            for name in direction_baselines
+        },
         "byJump": {k: {"n": len(byj.get(k, [])), "mae": round(mae([p[2] - p[3] for p in byj.get(k, [])]), 3) if byj.get(k) else None} for k in ["跳变<=3", "跳变3-6", "跳变6-10", "跳变>10"]},
         "inertiaDampingAB": {
             "mixedCodeVersions": {

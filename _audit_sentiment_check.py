@@ -103,7 +103,7 @@ for c in fcst:
 chk("forecastBand" in S, "#666 forecastBand 元信息缺失")
 _fb = S.get("forecastBand") or {}
 if _fb:
-    for _kk in ("method", "level", "baseStd", "baseStdGlobal", "baseStdRecent60", "regime", "regimeMult", "horizonScale", "revertCenter", "revertTau", "revertCap", "regimeBiasCenter", "regimeBiasW", "extremeBiasW", "extremeBiasMethod", "revertTauEff", "driftMult", "stateBiasW", "stateBiasMethod", "momWinEff", "maRevertTau", "pathVolMultMax", "pathVolMethod", "consensusConf", "confMult", "inertiaTau", "inertiaMaxPts", "inertiaMethod", "verdict", "verdictMult", "regimeWinN", "posPctUsed"):
+    for _kk in ("method", "level", "baseStd", "baseStdGlobal", "baseStdRecent60", "regime", "regimeMult", "horizonScale", "revertCenter", "revertTau", "revertCap", "regimeBiasCenter", "regimeBiasW", "extremeBiasW", "extremeBiasMethod", "revertTauEff", "driftMult", "stateBiasW", "stateBiasMethod", "momWinEff", "maRevertTau", "pathVolMultMax", "pathVolMethod", "consensusConf", "confMult", "inertiaTau", "inertiaMaxPts", "inertiaMethod", "inertiaPosGain", "inertiaNegGain", "verdict", "verdictMult", "regimeWinN", "posPctUsed", "breadthHistoryMode", "breadthObsCount", "breadthCoverageStart", "breadthAsOf"):
         chk(_kk in _fb, "#666 forecastBand 缺字段 %s" % _kk)
     chk(_fb.get("regime") in ("bear", "bull"), "#666 forecastBand.regime 异常: %r" % _fb.get("regime"))
     # R129 方向修正守门：权重须∈[0,1]、分regime中枢(若有)须∈[0,100]，防过拟合/过度修正
@@ -146,6 +146,16 @@ if _fb:
         chk(1.0 <= _fb["inertiaMaxPts"] <= 15.0, "R132 inertiaMaxPts 越界[1,15]: %r" % _fb.get("inertiaMaxPts"))
     chk(isinstance(_fb.get("inertiaMethod"), str) and len(_fb.get("inertiaMethod") or "") > 0,
         "R132 inertiaMethod 缺失或非字符串")
+    # R911：广度历史必须 as-of 稳定，不能把今日单值回填全部历史。
+    chk(isinstance(_fb.get("breadthObsCount"), int) and _fb["breadthObsCount"] > 0,
+        "R911 breadthObsCount 须为非空观测数: %r" % _fb.get("breadthObsCount"))
+    chk("as-of" in str(_fb.get("breadthHistoryMode") or ""),
+        "R911 breadthHistoryMode 未声明 as-of 口径")
+    _bad_breadth = [h for h in hist if h.get("breadthAsOf") is not None and h["breadthAsOf"] > h["date"]]
+    chk(not _bad_breadth, "R911 history 广度观测日期晚于历史日(未来值污染): %r" % _bad_breadth[:3])
+    if hist:
+        chk(hist[-1].get("breadthAsOf") == hist[-1]["date"],
+            "R911 history 末点须使用当日广度观测，保证与 today 同口径: %r" % hist[-1])
     # R133 信号方向调制守门：verdict 须为合法三值之一或 None、调制倍率∈[0.5,1]、regimeWinN 非负 int 或 None、
     # posPctUsed∈[0,1]——防方向调制越界/口径漂移
     if _fb.get("verdict") is not None:

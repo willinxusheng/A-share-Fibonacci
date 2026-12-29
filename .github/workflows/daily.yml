@@ -239,6 +239,10 @@ jobs:
         if: steps.fresh.outputs.skip != 'true'
         run: python selfcheck/test_datafeed_fallback.py
 
+      - name: Breadth history as-of regression (R911 gate)
+        if: steps.fresh.outputs.skip != 'true'
+        run: python selfcheck/test_breadth_history.py
+
       - name: Preflight data sanity
         if: steps.fresh.outputs.skip != 'true'
         run: python preflight.py   # 主指数致命问题 -> exit 1，中止后续步骤
