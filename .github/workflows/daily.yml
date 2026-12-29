@@ -335,7 +335,15 @@ jobs:
             echo "⚠️ overlap-audit 依赖未就绪（npm install 不可用），跳过该门禁（不阻断部署）"
             exit 0
           fi
-          NODE_PATH="$RUNNER_TEMP/overlapdeps/node_modules" node _audit_overlap2.js
+          NODE_PATH="$RUNNER_TEMP/overlapdeps/node_modules" node _audit_overlap2.js > /tmp/_overlap_last.log 2>&1
+          rc=$?
+          cat /tmp/_overlap_last.log
+          if [ "$rc" -ne 0 ]; then
+            # R912：与 Gatekeepers 同款 ::error 标注，使第 6 道门禁的失败原因
+            # 无需 admin 日志权限即可从公开 check-run annotations 定位。
+            echo "::error::标注重叠门禁失败 EXIT=$rc — $(grep -E '✗ 重叠|总重叠|缺图' /tmp/_overlap_last.log | tail -n 3 | tr '\n' ' ')"
+          fi
+          exit "$rc"
 
       # 第 7 道闸门：data.js 前端契约硬检查（verify_contract.js，纯 Node 无第三方依赖）。
       # 校验前端消费字段齐全且无 NaN/undefined/越界：state{text,cls}、tradePlan(stopLine/

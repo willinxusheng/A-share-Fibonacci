@@ -1494,10 +1494,15 @@ document.getElementById('rules').innerHTML = D.rules.map(function (r) {
       var _lastPtIdx = F.points.length - 1;
       var marks = F.points.map(function (p, _pi) {
         var ss = sideStyle[p.side] || sideStyle.hold;
-        var pos = p.side === 'sell' ? 'bottom' : 'top';
-        // 终点卖出位于整条子浪路径的最高处，标签若仍挂点下方，会与前一点（买③/子浪ⅳ）
-        // 的标签横向叠印；终点上方是空域，改挂上方既彻底避让，也更贴合"向上目标位"的读图直觉。
-        if (p.side === 'sell' && _pi === _lastPtIdx) pos = 'top';
+        // R912：pos 是 build_data.subForecast.points 的标注方位唯一真值（高点 top / 低点 bottom）。
+        // 旧逻辑忽略 p.pos、按 side 反推（买→top、卖→bottom），会把相邻高点与低点的文字
+        // 同时推向中间，在 2026-12-29 行情下造成「子浪ⅰ 4001.95」与「买② 子浪ⅱ 3910.66」
+        // 标注重叠、第 6 道门禁连续失败、云端数据无法推送。遵循 p.pos 让高点向上、低点向下
+        // 自然错层，既消除碰撞也与买卖方向语义一致。
+        var pos = p.pos || (p.side === 'sell' ? 'bottom' : 'top');
+        // 贴近铁律线的低点（买① 浪⑤起）挂下方会与 markLine「铁律线」标签叠印，
+        // 改挂上方避让（窄屏下两者 y 差仅数像素）。
+        if (pos === 'bottom' && Math.abs(p.price - D.tradePlan.stopLine.price) < 100) pos = 'top';
         var _showLabel = (!MOB || _pi === 0 || _pi === _lastPtIdx);
         return { coord: [toTs(p.date), p.price], value: (p.tag ? p.tag + ' ' : '') + p.label + ' ' + p.price, symbol: ss[0], symbolSize: p.side === 'hold' ? 6 : 14, itemStyle: { color: ss[1] }, label: { show: _showLabel, position: pos, fontSize: 11, fontWeight: p.side === 'hold' ? 'normal' : 'bold', color: ss[1], distance: p.side === 'sell' ? 18 : 14 } };
       });
