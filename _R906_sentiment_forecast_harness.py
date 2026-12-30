@@ -132,6 +132,12 @@ def main():
     if not truth_asof_stable:
         print("!! 严重口径警告：当前 history 尚无 R911 as-of 广度字段，真值可能被今日广度改写；")
         print("   本轮回测只能作旧口径监控，不能用于结论或参数决策。请先由 CI 重建 sentiment。")
+    # R913：真值口径版本分层。历史快照的 forecast 由旧 [0,1] 广度口径生成，
+    # 当前 history 若为修复后的符号广度口径，两者混池（R909 教训）不可直接比较结论。
+    truth_scale_signed = "符号广度" in str((cur.get("forecastBand") or {}).get("breadthHistoryMode") or "")
+    if truth_scale_signed:
+        print("!! 口径版本提示：当前真值为 R913 符号广度口径，历史快照 forecast 仍为 [0,1] 旧口径；")
+        print("   混合版 MAE 含口径差，不可与 R913 前报告直接比较；R913 后快照需单独积累分层评估。")
     hist = cur["history"]
     hmap = {x["date"]: x["score"] for x in hist}
     hidx = {x["date"]: i for i, x in enumerate(hist)}
@@ -354,6 +360,7 @@ def main():
             "counterfactualNoJump": round(m_nosm, 3),
         },
         "truthAsOfStable": truth_asof_stable,
+        "truthScaleSigned": truth_scale_signed,
         "truthMode": (cur.get("forecastBand") or {}).get("breadthHistoryMode"),
         "firstDirHit": {"n": valid, "hit": hit, "ci95": [round(lo, 4), round(hi, 4)]},
         "firstDirBaselines": {

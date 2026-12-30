@@ -199,23 +199,30 @@ def _breadth_sub(D):
 
 
 def _breadth_adaptive(sub_breadth, src_tags):
-    """R141：广度数据驱动归一化（替代 R138 的『常量中心化归零』）。
+    """R141 / R913：广度符号方向系数直接作为信号维度（不再二次归一化）。
 
-    crossMarket.breadth ∈[0,1] 是 4 个海外指数方向系数均值，有真实离散度：
-      0 = 4 个市场全部 20 日下跌（全球风险厌恶）→ 应映射为 -1（广度冰点）；
-      1 = 4 个市场全部 20 日上涨（全球风险偏好同向）→ 应映射为 +1（广度沸点）；
-      0.5 = 分歧（一半涨一半跌）→ 0（中性）。
-    映射 (b-0.5)*2 把它从「代理常量」变回「真实信号维度」，恢复其 15% 权重的真实贡献；
-    共振源(resonance)缺失时仅用 cross，dom 可用时两者均值后再映射（语义一致）。
-    仅当两源全缺失(avail=0) 才回退 0（诚实归零，不伪造）。
+    build_data.py 的 resonance.breadth / crossMarket.breadth 都是「符号广度」：
+    近20日方向系数按设计集总数归一，∈[-1,1]，±1=全部同向，0=多空分歧/背离。
+    R141 旧注释误称 crossMarket.breadth ∈[0,1]（0=全部下跌、0.5=分歧、1=全部上涨），
+    据此做 (b-0.5)*2 映射，实为量纲错位：
+      b=0（中性分歧）→ -1（冰点）、b=0.5（偏多）→ 0（中性）、b=-0.5（偏空）→ -1（截断），
+    使 15% 权重的广度维度系统性压向 -1、几乎丧失离散度（今日 dims sub 长期恒 -1.0）。
+    R913 更正：符号广度本身就是信号维度，直接 clamp 到 [-1,1]，多源均值后语义不变。
+    仅当两源全缺失(avail=0，src_tags 为空) 才回退 0（诚实归零，不伪造）。
     """
     if not src_tags:
         return 0.0  # 全缺失：诚实归零，不偏置
-    return _clamp((sub_breadth - 0.5) * 2.0, -1.0, 1.0)
+    return _clamp(sub_breadth, -1.0, 1.0)
 
 
 def _load_breadth_observations(path=None):
-    """读取不可变的逐日广度观测；损坏/缺失返回空字典，由调用方安全降级。"""
+    """读取逐日广度观测（符号广度 ∈[-1,1]）；损坏/缺失返回空字典，由调用方安全降级。
+
+    R913 v1→v2 迁移：v1 的 seed 与加载都曾 _clamp(raw,0,1)，把真实负方向系数截成 0，
+    而运行时写入保留 [-1,1]，导致同一文件混用两种口径（实证 66/85 日被截断）。
+    升级时从 git 已发布快照按正确口径重建被污染日期，随后由 _save_breadth_observations
+    写成 v2，迁移只发生一次。
+    """
     path = path or BREADTH_PATH
     try:
         with open(path, encoding="utf-8") as f:
@@ -230,8 +237,18 @@ def _load_breadth_observations(path=None):
                 continue
             raw = float(raw)
             if math.isfinite(raw):
-                out[day] = {"raw": _clamp(raw, 0.0, 1.0),
+                out[day] = {"raw": _clamp(raw, -1.0, 1.0),
                             "available": int(row.get("available") or 0)}
+        if str(doc.get("schema") or "").endswith("/v1"):
+            seeded = _seed_breadth_observations_from_git()
+            fixed = 0
+            for day, row in seeded.items():
+                if day not in out or abs(out[day]["raw"] - row["raw"]) > 1e-9:
+                    out[day] = {"raw": row["raw"], "available": row["available"]}
+                    fixed += 1
+            if seeded:
+                print("  [R913] v1 广度观测迁移：git 快照 %d 日，修正/补齐 %d 日"
+                      % (len(seeded), fixed))
         return out
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
         return {}
@@ -269,7 +286,9 @@ def _seed_breadth_observations_from_git():
             continue
         vals = [dim.get(k) for k in ("domestic", "cross_market") if dim.get(k) is not None]
         if vals:
-            obs[day] = {"raw": _clamp(sum(float(v) for v in vals) / len(vals), 0.0, 1.0),
+            # R913：符号广度 ∈[-1,1]，不得把负方向系数截成 0（v1 曾 _clamp(0,1)，
+            # 实证 66/85 日真实负值被抹平）。
+            obs[day] = {"raw": _clamp(sum(float(v) for v in vals) / len(vals), -1.0, 1.0),
                         "available": len(vals)}
     return obs
 
@@ -279,17 +298,20 @@ def _save_breadth_observations(observations, path=None):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"schema": "a-share-fib-breadth-history/v1",
+        json.dump({"schema": "a-share-fib-breadth-history/v2",
                    "observations": {k: observations[k] for k in sorted(observations)}},
                   f, ensure_ascii=False, indent=2)
     os.replace(tmp, path)
 
 
 def _breadth_asof(day, observations):
-    """返回截至 day 最近一次真实观测；无历史观测时中性 0.5，绝不使用未来值。"""
+    """返回截至 day 最近一次真实观测；无历史观测时中性 0.0，绝不使用未来值。
+
+    R913：符号广度 0=多空分歧（中性），不再是 v1 假设的 [0,1] 口径下 0.5=中性。
+    """
     eligible = [d for d in observations if d <= day]
     if not eligible:
-        return 0.5, None, 0
+        return 0.0, None, 0
     key = max(eligible)
     row = observations[key]
     return row["raw"], key, int(row.get("available") or 0)
@@ -449,8 +471,9 @@ def _compute_today(D):
     pctile = _pctile_rank(hv[-1], win) if hv[-1] is not None else _f((D.get("volRegime") or {}).get("pctile"), 50.0)
     sub_volat = _clamp(1.0 - pctile / 50.0, -1.0, 1.0)
 
-    # 5. 广度确认（R122c → R141：仅可用源均值，缺失源不参与平均、不拖累可用源）：
-    #    R141 把海外可达的 crossMarket.breadth 真正启用（(b-0.5)*2 映射回 [-1,1] 信号维度），
+    # 5. 广度确认（R122c → R141 → R913：仅可用源均值，缺失源不参与平均、不拖累可用源）：
+    #    R141 启用海外可达的 crossMarket.breadth；R913 更正其值域为符号广度 ∈[-1,1]，
+    #    直接作为信号维度（旧 (b-0.5)*2 的 [0,1] 假设会令 0=分歧被错判成 -1 冰点），
     #    突破 R138『常量退化归零』的保守处理；共振源(resonance)缺失时不稀释跨市场源。
     #    诚实标注：crossMarket.breadth 是『全球风险偏好同向确认度』（恒生/标普/纳指方向系数均值），
     #    非 A股内部涨跌家数（R271 涨跌家数约束仍不可破），故语义明确为『跨市场广度』。
@@ -1009,7 +1032,7 @@ def _compute_forecast(D, hist_std=None, regime=None, center=None,
     last_close = closes[-1]
     ma250_now = _ma(closes, 250) or last_close
 
-    # R141：广度沿用当前可用快照（仍无逐日历史源，R271 约束），经 _breadth_adaptive 映射为信号维度；
+    # R141/R913：广度沿用当前可用快照（仍无逐日历史源，R271 约束），符号广度直接作为信号维度；
     # 预测路径中广度维度恒为当日值（与 R127a 量能/波动解冻正交：广度无历史源，不在 horizon 上回归）。
     sub_breadth, _bw, _dr, _cr, _btags = _breadth_sub(D)
     sub_breadth = _breadth_adaptive(sub_breadth, _btags)
@@ -1290,6 +1313,7 @@ def main():
 
         # R911：先把今日真实广度观测写入持久化序列，再按 as-of 计算历史。
         # 首次升级从 git 已发布快照迁移；此后每次构建只追加/覆盖同一交易日，历史真值不再漂移。
+        # R913：持久化序列统一为符号广度 ∈[-1,1]，v1 被截断的负值在加载时一次性迁移恢复。
         breadth_obs = _load_breadth_observations()
         if not breadth_obs:
             breadth_obs = _seed_breadth_observations_from_git()
@@ -1506,7 +1530,7 @@ def main():
             "inertiaPosGain": _INERTIA_POS_GAIN,
             "inertiaNegGain": _INERTIA_NEG_GAIN,
             "inertiaMethod": "R910 非对称惯性：降温日按今日Δ20做情绪自相关惯性(Δ20=-10→下修最多8分)，升温日增益0不外推；均随horizon指数衰减，与R130c象限胜率正交",
-            "breadthHistoryMode": "R911 as-of 向前填充：历史仅使用当日及之前已发布的广度观测，缺失日期中性0.5；禁止今日快照回填历史",
+            "breadthHistoryMode": "R911 as-of 向前填充 + R913 符号广度口径：历史仅使用当日及之前已发布的广度观测(∈[-1,1]，0=分歧中性)，缺失日期中性0；禁止今日快照回填历史，v1 截断负值已从 git 快照迁移恢复",
             "breadthObsCount": len(breadth_obs),
             "breadthCoverageStart": min(breadth_obs) if breadth_obs else None,
             "breadthAsOf": _kdates[-1] if _kdates else None,

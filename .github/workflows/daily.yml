@@ -239,7 +239,7 @@ jobs:
         if: steps.fresh.outputs.skip != 'true'
         run: python selfcheck/test_datafeed_fallback.py
 
-      - name: Breadth history as-of regression (R911 gate)
+      - name: Breadth history as-of + signed-scale regression (R911/R913 gate)
         if: steps.fresh.outputs.skip != 'true'
         run: python selfcheck/test_breadth_history.py
 

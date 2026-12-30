@@ -156,6 +156,19 @@ if _fb:
     if hist:
         chk(hist[-1].get("breadthAsOf") == hist[-1]["date"],
             "R911 history 末点须使用当日广度观测，保证与 today 同口径: %r" % hist[-1])
+    # R913：符号广度 ∈[-1,1] 口径守门，防 (b-0.5)*2 的 [0,1] 假设回归。
+    _bdim = next((x for x in (today.get("dims") or []) if x.get("name") == "breadth"), None)
+    if _bdim is not None:
+        _bvals = [_bdim.get(k) for k in ("domestic", "cross_market") if _bdim.get(k) is not None]
+        if _bvals:
+            _bexp = max(-1.0, min(1.0, sum(float(v) for v in _bvals) / len(_bvals)))
+            chk(abs(float(_bdim.get("sub") or 0.0) - _bexp) < 0.051,
+                "R913 breadth.sub 与符号广度原始均值不一致(疑似 [0,1] 归一化回归): %r" % _bdim)
+        chk(-1.0 <= float(_bdim.get("sub") or 0.0) <= 1.0,
+            "R913 breadth.sub 越界[-1,1]: %r" % _bdim.get("sub"))
+    _bad_scale = [h for h in hist if h.get("breadthRaw") is not None
+                  and not (-1.0 <= h["breadthRaw"] <= 1.0)]
+    chk(not _bad_scale, "R913 history.breadthRaw 越界[-1,1]: %r" % _bad_scale[:3])
     # R133 信号方向调制守门：verdict 须为合法三值之一或 None、调制倍率∈[0.5,1]、regimeWinN 非负 int 或 None、
     # posPctUsed∈[0,1]——防方向调制越界/口径漂移
     if _fb.get("verdict") is not None:
