@@ -169,6 +169,11 @@ if _fb:
     _bad_scale = [h for h in hist if h.get("breadthRaw") is not None
                   and not (-1.0 <= h["breadthRaw"] <= 1.0)]
     chk(not _bad_scale, "R913 history.breadthRaw 越界[-1,1]: %r" % _bad_scale[:3])
+    # R914：对外 note 的方法说明必须与生产口径同步，防旧 [0,1] 归一化文案回归误导看板用户。
+    _note = str(S.get("note") or "")
+    chk("R913" in _note, "R914 note 未声明 R913 符号广度口径（对外说明与生产口径脱节）")
+    chk("(b-0.5)*2 映射回" not in _note, "R914 note 残留 (b-0.5)*2 旧归一化说明")
+    chk("缺失日期中性0.5" not in _note, "R914 note 残留旧中性 0.5 说明")
     # R133 信号方向调制守门：verdict 须为合法三值之一或 None、调制倍率∈[0.5,1]、regimeWinN 非负 int 或 None、
     # posPctUsed∈[0,1]——防方向调制越界/口径漂移
     if _fb.get("verdict") is not None:

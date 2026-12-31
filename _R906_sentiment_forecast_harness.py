@@ -8,12 +8,18 @@
 数据源（trust-but-verify，全部真实可溯源）：
   - 预测值：git 历史中 data/sentiment.json 的 75 个版本（按 asOf 去重 = 75 个
     独立 forecast 快照），每个快照的 forecast[] = 当时对未来的情绪分预测。
-  - 真值  ：当前 data/sentiment.json 的 history[]（逐日回算的已实现情绪分）。
-  - 对齐  ：forecast[].date 命中 history[].date 才算成熟点；未命中（未来）剔除。
+  - 真值  ：R914 起主口径为「point-in-time 真值」——该快照之后第一个已发布快照的
+     history[] 中对应日 score（当时算法、当时口径、当时已实现），而非最终版 history。
+  - 对齐  ：forecast[].date 命中 point-in-time history[].date 才算成熟点；未命中剔除。
+  - 对照  ：最终版 history（R913 符号广度口径）单列为「口径混池对照」，仅监控不决策。
 
 注意口径边界（诚实标注）：
-  1) history 是「当前算法逐日回算」的已实现分，而老快照 forecast 是「当时算法」
-     生成的预测 —— 这是真实 out-of-sample：当时的预测 vs 统一口径的已实现分。
+  1) R914 实证：用最终版 history 做真值会被后续代码版本改写污染——R911 的 as-of
+     修复、R913 的符号广度口径变更都改写了历史分。配对 86 个 T+1 样本中
+     final-truth 命中 74.4%，point-in-time 真值仅 53.5%（20 例翻转，且 PIT 实际
+     方向 43 涨/43 跌，alwaysUp 基线 50%）；MAE 17.49(final) vs 19.98(PIT)，
+     即新口径抬高历史真值令旧口径 forecast 显得「更准」，属假改善。故主结论必须
+     使用与 forecast 同代码版本/同口径的 point-in-time 真值。
   2) 快照非每个交易日都有（CI 每日多次重建，按 asOf 去重后约每 1-3 日一个），
      成熟点在同一快照内高度相关，故同时报「按点」与「按快照」两种聚合。
   3) 基线 A=今日分恒定延续；基线 B=快照当时 history 近 20 日均值；
@@ -86,8 +92,41 @@ def git_snapshots():
             "inertiaTau": fb.get("inertiaTau"),
             "forecast": [(f.get("date"), f.get("score")) for f in fc if f.get("date") and f.get("score") is not None],
             "hist_tail20": [h0.get("score") for h0 in hist[-20:] if h0.get("score") is not None],
+            # R914：该快照自身 history，作为「之后快照」的 point-in-time 真值来源。
+            "hist": {str(h0.get("date")): h0.get("score") for h0 in hist
+                     if h0.get("date") and h0.get("score") is not None},
         }
     return snaps
+
+
+def build_pit_getter(snaps):
+    """返回 point-in-time 真值查询器：只取 asof 之后第一个已发布快照的 history。
+
+    这是真实 OOS：预测在 td 发出，真值在其后某次 CI 发布时才首次成为 history。
+    禁止用当前（可能被后续代码版本改写口径的）最终版 history 反填。
+    """
+    days = sorted(snaps)
+    cache = {}
+
+    def getter(asof, date):
+        key = (asof, date)
+        if key in cache:
+            return cache[key]
+        val = None
+        started = False
+        for d in days:
+            if not started:
+                if d == asof:
+                    started = True
+                continue
+            v = snaps[d]["hist"].get(date)
+            if v is not None:
+                val = v
+                break
+        cache[key] = val
+        return val
+
+    return getter
 
 
 def wilson(k, n, z=1.96):
@@ -102,6 +141,74 @@ def wilson(k, n, z=1.96):
 
 def mae(xs):
     return sum(abs(x) for x in xs) / len(xs) if xs else None
+
+
+def binom_two_sided(b, c):
+    """McNemar 型配对检验：b=预测对/基线错，c=预测错/基线对，H0: b~Binom(b+c,0.5)。"""
+    n = b + c
+    if n == 0:
+        return 1.0
+    k = min(b, c)
+    tail = sum(math.comb(n, i) for i in range(0, k + 1)) / (2 ** n)
+    return min(1.0, 2.0 * tail)
+
+
+def direction_stats(firsts, snaps):
+    """方向命中 + 同口径基线配对检验。返回可直接写证据 JSON 的字典。"""
+    hit = 0
+    valid = 0
+    actual_signs = []
+    forecast_signs = []
+    d20_signs = []
+    for p in firsts:
+        _, _, pred, actual, today, *_ = p
+        pd_sign = 1 if pred > today else (-1 if pred < today else 0)
+        ad_sign = 1 if actual > today else (-1 if actual < today else 0)
+        if pd_sign == 0 or ad_sign == 0:
+            continue
+        valid += 1
+        actual_signs.append(ad_sign)
+        forecast_signs.append(pd_sign)
+        d20 = snaps[p[0]].get("d20")
+        if d20 not in (None, 0):
+            d20_signs.append((1 if d20 > 0 else -1, ad_sign))
+        if pd_sign == ad_sign:
+            hit += 1
+    up = sum(s == 1 for s in actual_signs)
+    down = sum(s == -1 for s in actual_signs)
+    d20hit = sum(a == b for a, b in d20_signs)
+    baselines = {
+        "alwaysUp": {"n": valid, "hit": up, "sign": 1},
+        "alwaysDown": {"n": valid, "hit": down, "sign": -1},
+        "d20Persistence": {"n": len(d20_signs), "hit": d20hit, "sign": None},
+    }
+    # 配对检验只在同分母常量基线上做（d20Persistence n 可能少 1，单列不参与）
+    same_n = ["alwaysUp", "alwaysDown"]
+    best_name = max(same_n, key=lambda nm: baselines[nm]["hit"])
+    bs = baselines[best_name]
+    b = sum(1 for fs, as_ in zip(forecast_signs, actual_signs)
+            if fs == as_ and bs["sign"] != as_)
+    c = sum(1 for fs, as_ in zip(forecast_signs, actual_signs)
+            if fs != as_ and bs["sign"] == as_)
+    p_val = binom_two_sided(b, c)
+    edge = hit - bs["hit"]
+    lo, hi = wilson(hit, valid)
+    if edge > 0 and p_val < 0.05:
+        verdict = "显著优于最强同口径基线"
+    elif edge > 0:
+        verdict = "略优于基线但不显著（无预测增量）"
+    elif edge == 0:
+        verdict = "与最强同口径基线持平（无预测增量）"
+    else:
+        verdict = "劣于最强同口径基线"
+    return {
+        "hit": hit, "valid": valid, "ci95": [round(lo, 4), round(hi, 4)],
+        "actualSigns": {"up": up, "down": down},
+        "baselines": baselines, "bestBaseline": best_name,
+        "edgeVsBest": edge, "pairedB": b, "pairedC": c,
+        "pairedP": round(p_val, 4), "verdict": verdict,
+        "vs50Random": "显著优于50%随机" if valid and lo > 0.5 else "与50%随机不可区分",
+    }
 
 
 def bucket_jump(j):
@@ -136,15 +243,18 @@ def main():
     # 当前 history 若为修复后的符号广度口径，两者混池（R909 教训）不可直接比较结论。
     truth_scale_signed = "符号广度" in str((cur.get("forecastBand") or {}).get("breadthHistoryMode") or "")
     if truth_scale_signed:
-        print("!! 口径版本提示：当前真值为 R913 符号广度口径，历史快照 forecast 仍为 [0,1] 旧口径；")
-        print("   混合版 MAE 含口径差，不可与 R913 前报告直接比较；R913 后快照需单独积累分层评估。")
+        print("!! 口径版本提示：最终版 history 为 R913 符号广度口径，历史快照 forecast 仍为 [0,1] 旧口径；")
+        print("   主结论已改用 point-in-time 同口径真值；final-truth 仅作混池对照，不与历史报告直接比较。")
     hist = cur["history"]
     hmap = {x["date"]: x["score"] for x in hist}
     hidx = {x["date"]: i for i, x in enumerate(hist)}
     snaps = git_snapshots()
+    pit_truth = build_pit_getter(snaps)
 
-    # 成熟点池：每条 = (asof, horizon, pred, actual, today, base_mean, jump, pred0)
+    # 成熟点池：每条 = (asof, horizon, pred, actual_pit, today, base_mean, jump, pred0)
+    # R914：p[3] 恒为 point-in-time 同口径真值；final-truth 另存对照池。
     points = []
+    final_points = []
     inertia_points = []      # R908 全历史混合代码版：(pred, actual, bump, horizon)
     inertia_validation = []  # R905~R909 对称惯性版，用于验证 R910 非对称改造
     inertia_live = []        # R910+ 非对称惯性实盘版，单独监控
@@ -165,13 +275,16 @@ def main():
         edge = max(-1.0, min(1.0, d20 / 10.0)) if d20 is not None else 0.0
         local = []
         for k, (d, pred) in enumerate(fc):
-            if d not in hmap:
+            actual = pit_truth(td, d)
+            if actual is None:
                 continue
-            actual = hmap[d]
-            h = hidx[d] - hidx[td]
+            h = hidx[d] - hidx[td] if d in hidx else k + 1
             if h <= 0:
                 continue
             local.append((td, h, pred, actual, today, base_mean, jump, fc[0][1]))
+            # R914 对照：同一预测点改用最终版 history 真值（可能已被后续代码版本改写口径）
+            if d in hmap:
+                final_points.append((td, h, pred, hmap[d], today, base_mean, jump, fc[0][1]))
             # R908：惯性层在代码中是线性叠加且参数透明，可精确反事实
             bump = edge * imp * cm * math.exp(-(k + 1) / tau)
             inertia_points.append((pred, actual, bump, h))
@@ -255,45 +368,22 @@ def main():
               % (k, len(ps), mae(e), mae(e0), mae(e) - mae(e0)))
 
     # 4) 首点方向命中（预测相对今日的涨跌方向 vs 实际相对今日的涨跌方向）
+    # R914 修判定 bug：旧版只跟 50% 随机比，单边行情下「永远看涨」天然高分会被
+    # 误读成预测能力；现改为同口径基线 + McNemar 型配对检验，以基线判定为准。
     print("\n── 4. 首点方向命中（T+1 预测方向 vs 实际方向）──")
-    firsts = [p for p in points if p[1] == 1]
-    hit = 0
-    valid = 0
-    actual_signs = []
-    forecast_signs = []
-    d20_signs = []
-    for p in firsts:
-        _, _, pred, actual, today, *_ = p
-        pd_sign = 1 if pred > today else (-1 if pred < today else 0)
-        ad_sign = 1 if actual > today else (-1 if actual < today else 0)
-        if pd_sign == 0 or ad_sign == 0:
-            continue
-        valid += 1
-        actual_signs.append(ad_sign)
-        forecast_signs.append(pd_sign)
-        d20 = snaps[p[0]].get("d20")
-        if d20 not in (None, 0):
-            d20_signs.append((1 if d20 > 0 else -1, ad_sign))
-        if pd_sign == ad_sign:
-            hit += 1
-    lo, hi = wilson(hit, valid)
-    print("  n=%d 命中 %d = %.1f%%（95%%CI %.1f–%.1f）%s"
-          % (valid, hit, 100.0 * hit / valid if valid else 0, 100 * lo, 100 * hi,
-             "✅优于随机" if valid and lo > 0.5 else "❌与随机不可区分"))
-    # R911：随机不是唯一对照。单边行情里「永远看涨/永远看跌」或 Δ20 延续可能天然高分；
-    # 不与这些同口径基线比较，就会把样本方向分布误当成预测能力。
-    direction_baselines = {
-        "alwaysUp": sum(s == 1 for s in actual_signs),
-        "alwaysDown": sum(s == -1 for s in actual_signs),
-        "d20Persistence": sum(a == b for a, b in d20_signs),
-    }
-    direction_baseline_ns = {"alwaysUp": valid, "alwaysDown": valid,
-                             "d20Persistence": len(d20_signs)}
-    for name, k0 in direction_baselines.items():
-        n0 = direction_baseline_ns[name]
-        r0 = k0 / n0 if n0 else None
+    ds = direction_stats([p for p in points if p[1] == 1], snaps)
+    hit, valid = ds["hit"], ds["valid"]
+    lo, hi = ds["ci95"]
+    print("  n=%d 命中 %d = %.1f%%（95%%CI %.1f–%.1f）相对50%%随机：%s"
+          % (valid, hit, 100.0 * hit / valid if valid else 0, 100 * lo, 100 * hi, ds["vs50Random"]))
+    print("  实际方向分布：涨 %d / 跌 %d" % (ds["actualSigns"]["up"], ds["actualSigns"]["down"]))
+    for name, b0 in ds["baselines"].items():
+        r0 = b0["hit"] / b0["n"] if b0["n"] else None
         print("  基线 %-16s %d/%d = %s" % (
-            name, k0, n0, ("%.1f%%" % (100 * r0)) if r0 is not None else "N/A"))
+            name, b0["hit"], b0["n"], ("%.1f%%" % (100 * r0)) if r0 is not None else "N/A"))
+    print("  相对最强同口径基线 %s：%+d 个点（配对 b=%d / c=%d，双侧 p=%.4f）→ %s"
+          % (ds["bestBaseline"], ds["edgeVsBest"], ds["pairedB"], ds["pairedC"],
+             ds["pairedP"], ds["verdict"]))
 
     # 5) 按快照聚合（消除同快照内相关性的虚增）
     print("\n── 5. 按快照聚合（每快照一个 MAE，n=%d）──" % len(snap_stats))
@@ -347,6 +437,22 @@ def main():
           % (len(inertia_live), ("%.3f" % mae([abs(p - a) for p, a, b, h, d in inertia_live]))
              if inertia_live else "N/A"))
 
+    # 7) R914 真值口径对照：最终版 history 混池版仅作监控，绝不用于结论/参数决策
+    print("\n── 7. 真值口径对照（final-truth 混池版，仅监控）──")
+    f_pred = mae([p[2] - p[3] for p in final_points]) or 0.0
+    f_today = mae([p[4] - p[3] for p in final_points]) or 0.0
+    fds = direction_stats([p for p in final_points if p[1] == 1], snaps)
+    print("  point-in-time 同口径：forecast MAE=%.2f，今日延续 MAE=%.2f，T+1方向 %d/%d=%.1f%%"
+          % (m_pred, m_today, hit, valid, 100.0 * hit / valid if valid else 0.0))
+    print("  final-truth 混池版：  forecast MAE=%.2f，今日延续 MAE=%.2f，T+1方向 %d/%d=%.1f%%（基线 alwaysUp %.1f%%）"
+          % (f_pred, f_today, fds["hit"], fds["valid"],
+             100.0 * fds["hit"] / fds["valid"] if fds["valid"] else 0.0,
+             100.0 * fds["baselines"]["alwaysUp"]["hit"] / fds["baselines"]["alwaysUp"]["n"]
+             if fds["baselines"]["alwaysUp"]["n"] else 0.0))
+    print("  差值 forecast MAE %+.2f（final 更%s）；口径差令旧口径 forecast 看似更准，属假改善"
+          % (f_pred - m_pred, "低" if f_pred < m_pred else "高"))
+    print("  → 本 harness 主结论以 point-in-time 同口径真值为准。")
+
     # 保存证据文件
     out = {
         "asOf": cur.get("asOf"),
@@ -362,12 +468,24 @@ def main():
         "truthAsOfStable": truth_asof_stable,
         "truthScaleSigned": truth_scale_signed,
         "truthMode": (cur.get("forecastBand") or {}).get("breadthHistoryMode"),
-        "firstDirHit": {"n": valid, "hit": hit, "ci95": [round(lo, 4), round(hi, 4)]},
+        # R914：主真值口径 = point-in-time（之后第一个已发布快照的 history，同代码版本/同口径）
+        "truthBasis": "point-in-time",
+        "firstDirHit": {"n": valid, "hit": hit, "ci95": [round(lo, 4), round(hi, 4)],
+                        "vs50Random": ds["vs50Random"], "verdict": ds["verdict"],
+                        "bestBaseline": ds["bestBaseline"], "edgeVsBest": ds["edgeVsBest"],
+                        "pairedB": ds["pairedB"], "pairedC": ds["pairedC"], "pairedP": ds["pairedP"]},
         "firstDirBaselines": {
-            name: {"n": direction_baseline_ns[name], "hit": direction_baselines[name],
-                   "rate": round(direction_baselines[name] / direction_baseline_ns[name], 4)
-                           if direction_baseline_ns[name] else None}
-            for name in direction_baselines
+            name: {"n": b0["n"], "hit": b0["hit"],
+                   "rate": round(b0["hit"] / b0["n"], 4) if b0["n"] else None}
+            for name, b0 in ds["baselines"].items()
+        },
+        "finalTruthComparison": {
+            "note": "仅监控：最终版 history 口径已被后续代码版本改写，不可用于结论或参数决策",
+            "n": len(final_points),
+            "forecastMAE": round(f_pred, 3), "baseTodayMAE": round(f_today, 3),
+            "firstDirHit": fds["hit"], "firstDirValid": fds["valid"],
+            "firstDirBaselines": {name: {"n": b0["n"], "hit": b0["hit"]}
+                                  for name, b0 in fds["baselines"].items()},
         },
         "byJump": {k: {"n": len(byj.get(k, [])), "mae": round(mae([p[2] - p[3] for p in byj.get(k, [])]), 3) if byj.get(k) else None} for k in ["跳变<=3", "跳变3-6", "跳变6-10", "跳变>10"]},
         "inertiaDampingAB": {
